@@ -1,0 +1,92 @@
+name: Build iOS Unsigned IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  export-ios-xcode:
+    name: Export Unity iOS Xcode Project
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache Unity Library
+        uses: actions/cache@v4
+        with:
+          path: Library
+          key: Library-iOS-${{ hashFiles('Assets/**', 'Packages/**', 'ProjectSettings/**') }}
+          restore-keys: |
+            Library-iOS-
+
+      - name: Build Xcode project with Unity
+        uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          targetPlatform: iOS
+          unityVersion: 6000.6.7f1
+          buildMethod: PindoramaIOSBuild.ExportIOSXcode
+          buildsPath: Builds
+          buildName: iOS
+
+      - name: Upload Xcode project artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-xcode-project
+          path: Builds/iOS
+          if-no-files-found: error
+
+  compile-unsigned-ipa:
+    name: Compile Unsigned IPA (macOS)
+    needs: export-ios-xcode
+    runs-on: macos-latest
+    steps:
+      - name: Download Xcode project artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ios-xcode-project
+          path: ios-xcode
+
+      - name: Build Release device app without code signing
+        run: |
+          cd ios-xcode
+          if [ -f Podfile ]; then pod install; fi
+          PROJECT_ARG="-project Unity-iPhone.xcodeproj"
+          if [ -d Unity-iPhone.xcworkspace ]; then PROJECT_ARG="-workspace Unity-iPhone.xcworkspace"; fi
+          xcodebuild \
+            $PROJECT_ARG \
+            -scheme Unity-iPhone \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath ../derived \
+            ONLY_ACTIVE_ARCH=NO \
+            ARCHS=arm64 \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            EXPANDED_CODE_SIGN_IDENTITY="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            clean build
+
+      - name: Package unsigned IPA for ESign / GBox / Scarlet
+        run: |
+          APP_PATH=$(find derived/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -n 1)
+          test -n "$APP_PATH"
+          rm -rf "$APP_PATH/_CodeSignature" "$APP_PATH/embedded.mobileprovision" Payload WarOfPindorama-iOS-Unsigned.ipa
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          chmod -R u+rwX,go+rX Payload
+          zip -qry WarOfPindorama-iOS-Unsigned.ipa Payload
+          ls -lh WarOfPindorama-iOS-Unsigned.ipa
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WarOfPindorama-iOS-Unsigned-IPA
+          path: WarOfPindorama-iOS-Unsigned.ipa
+          if-no-files-found: error
