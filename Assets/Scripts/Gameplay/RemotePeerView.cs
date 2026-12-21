@@ -1,4 +1,5 @@
 using Pindorama.Net;
+using Pindorama.World;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -41,13 +42,7 @@ namespace Pindorama.Gameplay
             bodyGo.transform.localScale = new Vector3(0.75f, 0.95f, 0.75f);
             _body = bodyGo.transform;
             _bodyRenderer = bodyGo.GetComponent<Renderer>();
-            if (_bodyRenderer != null)
-            {
-                var shader = Shader.Find("Standard") ?? Shader.Find("Unlit/Color");
-                var mat = new Material(shader);
-                mat.color = _baseColor;
-                _bodyRenderer.sharedMaterial = mat;
-            }
+            Map0GroundBuilder.ApplyColorMaterial(_bodyRenderer, _baseColor);
             var col = bodyGo.GetComponent<Collider>();
             if (col != null) Destroy(col);
 

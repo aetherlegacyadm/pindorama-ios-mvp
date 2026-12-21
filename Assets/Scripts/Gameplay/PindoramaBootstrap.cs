@@ -46,6 +46,7 @@ namespace Pindorama.Gameplay
         private float _nextStateAt;
         private float _nextHealthAt;
         private float _fpsSmooth = 60f;
+        private string _bootError = string.Empty;
         private readonly List<string> _chatLines = new List<string>();
         private readonly Dictionary<string, RemotePeerView> _peers = new Dictionary<string, RemotePeerView>();
 
@@ -62,19 +63,69 @@ namespace Pindorama.Gameplay
         {
             Application.targetFrameRate = 60;
             Screen.sleepTimeout = SleepTimeout.NeverSleep;
-            _font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            _font = ResolveFont();
             var savedOrigin = PlayerPrefs.GetString(PindoramaConfig.PrefServerOrigin, PindoramaConfig.DefaultServerOrigin);
             var savedToken = PlayerPrefs.GetString(PindoramaConfig.PrefAuthToken, string.Empty);
             var savedId = PlayerPrefs.GetString(PindoramaConfig.PrefPlayerId, string.Empty);
             var savedName = PlayerPrefs.GetString(PindoramaConfig.PrefPlayerName, "ViajanteIOS");
             _api = new PindoramaApiClient(savedOrigin, savedToken, savedId, savedName);
 
-            EnsureEventSystem();
-            EnsureLightingAndCamera();
-            Map0GroundBuilder.BuildWorld();
-            BuildLocalPlayer();
-            BuildUi();
+            RunBootStep("EventSystem", EnsureEventSystem);
+            RunBootStep("Camera/Luz", EnsureLightingAndCamera);
+            RunBootStep("Mundo", () => Map0GroundBuilder.BuildWorld());
+            RunBootStep("Jogador", BuildLocalPlayer);
+            RunBootStep("Interface", BuildUi);
             StartCoroutine(CheckHealthCoroutine());
+        }
+
+        private void RunBootStep(string label, Action step)
+        {
+            try
+            {
+                step();
+            }
+            catch (Exception ex)
+            {
+                var line = $"[{label}] {ex.GetType().Name}: {ex.Message}";
+                _bootError = string.IsNullOrEmpty(_bootError) ? line : _bootError + "\n" + line;
+                Debug.LogError("[PindoramaIOS] Boot error " + line + "\n" + ex.StackTrace);
+            }
+        }
+
+        private static Font ResolveFont()
+        {
+            try
+            {
+                var legacy = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+                if (legacy != null) return legacy;
+            }
+            catch { }
+            try
+            {
+                var arial = Resources.GetBuiltinResource<Font>("Arial.ttf");
+                if (arial != null) return arial;
+            }
+            catch { }
+            try
+            {
+                return Font.CreateDynamicFontFromOSFont(new[] { "Helvetica", "Arial" }, 16);
+            }
+            catch { }
+            return null;
+        }
+
+        private void OnGUI()
+        {
+            if (string.IsNullOrEmpty(_bootError)) return;
+            var style = new GUIStyle(GUI.skin.box)
+            {
+                fontSize = 18,
+                wordWrap = true,
+                alignment = TextAnchor.UpperLeft,
+            };
+            style.normal.textColor = Color.white;
+            GUI.Box(new Rect(24f, 24f, Screen.width - 48f, Mathf.Min(260f, Screen.height - 48f)),
+                "Erro de inicialização iOS:\n" + _bootError, style);
         }
 
         private void EnsureEventSystem()
@@ -127,14 +178,7 @@ namespace Pindorama.Gameplay
             body.transform.localScale = new Vector3(0.75f, 0.95f, 0.75f);
             var col = body.GetComponent<Collider>();
             if (col != null) Destroy(col);
-            var r = body.GetComponent<Renderer>();
-            if (r != null)
-            {
-                var shader = Shader.Find("Standard") ?? Shader.Find("Unlit/Color");
-                var mat = new Material(shader);
-                mat.color = new Color(0.95f, 0.78f, 0.32f);
-                r.sharedMaterial = mat;
-            }
+            Map0GroundBuilder.ApplyColorMaterial(body.GetComponent<Renderer>(), new Color(0.95f, 0.78f, 0.32f));
         }
 
         private void BuildUi()
@@ -157,14 +201,18 @@ namespace Pindorama.Gameplay
             lRt.offsetMax = Vector2.zero;
             var bgTex = Resources.Load<Texture2D>("login_bg");
             var bgImg = _loginPanel.GetComponent<Image>();
+            bgImg.color = new Color(0.08f, 0.12f, 0.20f, 0.96f);
             if (bgTex != null)
             {
-                bgImg.sprite = Sprite.Create(bgTex, new Rect(0, 0, bgTex.width, bgTex.height), new Vector2(0.5f, 0.5f));
-                bgImg.color = new Color(1f, 1f, 1f, 0.92f);
-            }
-            else
-            {
-                bgImg.color = new Color(0.08f, 0.12f, 0.20f, 0.96f);
+                try
+                {
+                    bgImg.sprite = Sprite.Create(bgTex, new Rect(0, 0, bgTex.width, bgTex.height), new Vector2(0.5f, 0.5f));
+                    bgImg.color = new Color(1f, 1f, 1f, 0.92f);
+                }
+                catch (Exception ex)
+                {
+                    Debug.LogWarning("[PindoramaIOS] Sprite login_bg falhou: " + ex.Message);
+                }
             }
 
             var card = new GameObject("Card", typeof(RectTransform), typeof(Image));
@@ -238,15 +286,18 @@ namespace Pindorama.Gameplay
                 }
                 ApiResult<HealthResponse> res = default;
                 yield return _api.GetHealth(r => res = r);
-                if (res.ok && res.data != null)
+                if (_onlineText != null)
                 {
-                    _lastLatencyMs = res.elapsedMs;
-                    var stateLabel = res.data.maintenance ? "Manutenção" : "Online";
-                    _onlineText.text = $"{res.data.online:00}/{res.data.limit:00} · {res.data.map} · {stateLabel}";
-                }
-                else
-                {
-                    _onlineText.text = "Servidor inacessível (" + (res.error ?? "erro") + ")";
+                    if (res.ok && res.data != null)
+                    {
+                        _lastLatencyMs = res.elapsedMs;
+                        var stateLabel = res.data.maintenance ? "Manutenção" : "Online";
+                        _onlineText.text = $"{res.data.online:00}/{res.data.limit:00} · {res.data.map} · {stateLabel}";
+                    }
+                    else
+                    {
+                        _onlineText.text = "Servidor inacessível (" + (res.error ?? "erro") + ")";
+                    }
                 }
                 yield return new WaitForSeconds(PindoramaConfig.HealthPollInterval);
             }

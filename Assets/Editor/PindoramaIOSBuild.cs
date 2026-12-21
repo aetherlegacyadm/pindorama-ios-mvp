@@ -6,6 +6,7 @@ using UnityEditor;
 using UnityEditor.Build.Reporting;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 
 public static class PindoramaIOSBuild
@@ -28,14 +29,82 @@ public static class PindoramaIOSBuild
         Debug.Log("[PindoramaIOSBuild] Cena criada: " + ScenePath);
     }
 
+    public static void EnsureFallbackMaterialsAndShaders()
+    {
+        Directory.CreateDirectory("Assets/Resources");
+        CreateOrUpdateMaterial("Assets/Resources/PindoramaLit.mat", "Standard", "Universal Render Pipeline/Lit", "Legacy Shaders/Diffuse");
+        CreateOrUpdateMaterial("Assets/Resources/PindoramaUnlit.mat", "Unlit/Color");
+
+        var shaderNames = new[] { "Standard", "Legacy Shaders/Diffuse", "Unlit/Color", "UI/Default", "Sprites/Default" };
+        var gfxAssets = AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/GraphicsSettings.asset");
+        if (gfxAssets != null && gfxAssets.Length > 0)
+        {
+            var so = new SerializedObject(gfxAssets[0]);
+            var prop = so.FindProperty("m_AlwaysIncludedShaders");
+            if (prop != null && prop.isArray)
+            {
+                foreach (var shaderName in shaderNames)
+                {
+                    var shader = Shader.Find(shaderName);
+                    if (shader == null) continue;
+                    var found = false;
+                    for (var i = 0; i < prop.arraySize; i++)
+                    {
+                        if (prop.GetArrayElementAtIndex(i).objectReferenceValue == shader)
+                        {
+                            found = true;
+                            break;
+                        }
+                    }
+                    if (!found)
+                    {
+                        var idx = prop.arraySize;
+                        prop.InsertArrayElementAtIndex(idx);
+                        prop.GetArrayElementAtIndex(idx).objectReferenceValue = shader;
+                    }
+                }
+                so.ApplyModifiedPropertiesWithoutUndo();
+            }
+        }
+        AssetDatabase.SaveAssets();
+        AssetDatabase.Refresh();
+    }
+
+    private static void CreateOrUpdateMaterial(string assetPath, params string[] shaderCandidates)
+    {
+        Shader shader = null;
+        foreach (var candidate in shaderCandidates)
+        {
+            shader = Shader.Find(candidate);
+            if (shader != null) break;
+        }
+        if (shader == null)
+        {
+            Debug.LogWarning("[PindoramaIOSBuild] Shader ausente para " + assetPath);
+            return;
+        }
+        var existing = AssetDatabase.LoadAssetAtPath<Material>(assetPath);
+        if (existing == null)
+        {
+            var mat = new Material(shader);
+            AssetDatabase.CreateAsset(mat, assetPath);
+        }
+        else if (existing.shader != shader)
+        {
+            existing.shader = shader;
+            EditorUtility.SetDirty(existing);
+        }
+    }
+
     public static void ConfigureIOSPlayerSettings()
     {
         PlayerSettings.companyName = "BRClan Games";
         PlayerSettings.productName = PindoramaConfig.DisplayName;
         PlayerSettings.bundleVersion = PindoramaConfig.AppVersion;
+        PlayerSettings.iOS.buildNumber = PindoramaConfig.BuildNumber;
         PlayerSettings.SetApplicationIdentifier(UnityEditor.Build.NamedBuildTarget.iOS, PindoramaConfig.BundleIdentifier);
 
-        PlayerSettings.defaultInterfaceOrientation = UIOrientation.AutoRotation;
+        PlayerSettings.defaultInterfaceOrientation = UIOrientation.LandscapeLeft;
         PlayerSettings.allowedAutorotateToPortrait = false;
         PlayerSettings.allowedAutorotateToPortraitUpsideDown = false;
         PlayerSettings.allowedAutorotateToLandscapeLeft = true;
@@ -43,7 +112,7 @@ public static class PindoramaIOSBuild
 
         PlayerSettings.SetScriptingBackend(UnityEditor.Build.NamedBuildTarget.iOS, ScriptingImplementation.IL2CPP);
         PlayerSettings.SetArchitecture(UnityEditor.Build.NamedBuildTarget.iOS, 1); // ARM64
-        PlayerSettings.iOS.targetOSVersionString = "13.0";
+        PlayerSettings.iOS.targetOSVersionString = "15.0";
         PlayerSettings.iOS.appleEnableAutomaticSigning = false;
         PlayerSettings.iOS.appleDeveloperTeamID = "";
         PlayerSettings.iOS.iOSManualProvisioningProfileID = "";
@@ -51,7 +120,7 @@ public static class PindoramaIOSBuild
         PlayerSettings.iOS.statusBarStyle = iOSStatusBarStyle.LightContent;
         PlayerSettings.iOS.hideHomeButton = true;
         PlayerSettings.iOS.deferSystemGesturesMode = UnityEngine.iOS.SystemGestureDeferMode.All;
-        PlayerSettings.SetGraphicsAPIs(BuildTarget.iOS, new[] { UnityEngine.Rendering.GraphicsDeviceType.Metal });
+        PlayerSettings.SetGraphicsAPIs(BuildTarget.iOS, new[] { GraphicsDeviceType.Metal });
         PlayerSettings.stripEngineCode = true;
     }
 
@@ -62,6 +131,7 @@ public static class PindoramaIOSBuild
         {
             BuildMainScene();
         }
+        EnsureFallbackMaterialsAndShaders();
         ConfigureIOSPlayerSettings();
 
         var outputDir = Environment.GetEnvironmentVariable("PINDORAMA_IOS_OUT");

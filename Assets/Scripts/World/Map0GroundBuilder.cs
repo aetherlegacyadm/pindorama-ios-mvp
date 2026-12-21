@@ -16,10 +16,44 @@ namespace Pindorama.World
 
     public static class Map0GroundBuilder
     {
+        public static Material ApplyColorMaterial(Renderer renderer, Color color)
+        {
+            if (renderer == null) return null;
+
+            Material mat = null;
+            var template = Resources.Load<Material>("PindoramaLit") ?? Resources.Load<Material>("PindoramaUnlit");
+            if (template != null)
+            {
+                mat = new Material(template);
+            }
+            else
+            {
+                var shader = Shader.Find("Standard")
+                    ?? Shader.Find("Legacy Shaders/Diffuse")
+                    ?? Shader.Find("Unlit/Color")
+                    ?? Shader.Find("Universal Render Pipeline/Lit");
+                if (shader != null)
+                {
+                    mat = new Material(shader);
+                }
+                else if (renderer.sharedMaterial != null)
+                {
+                    mat = new Material(renderer.sharedMaterial);
+                }
+            }
+
+            if (mat != null)
+            {
+                mat.color = color;
+                if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", color);
+                renderer.sharedMaterial = mat;
+            }
+            return mat;
+        }
+
         public static GameObject BuildWorld()
         {
             var root = new GameObject("Map0World");
-            var shader = Shader.Find("Standard") ?? Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Unlit/Color");
 
             // Fallback broad ground plane around Vila Inicial (-10.78, 38.34, -47.46) and surrounding world.
             var broad = GameObject.CreatePrimitive(PrimitiveType.Plane);
@@ -27,13 +61,7 @@ namespace Pindorama.World
             broad.transform.SetParent(root.transform, false);
             broad.transform.position = new Vector3(10f, 31.2f, -70f);
             broad.transform.localScale = new Vector3(32f, 1f, 32f);
-            var broadRend = broad.GetComponent<Renderer>();
-            if (broadRend != null && shader != null)
-            {
-                var mat = new Material(shader);
-                mat.color = new Color(0.26f, 0.44f, 0.24f);
-                broadRend.sharedMaterial = mat;
-            }
+            ApplyColorMaterial(broad.GetComponent<Renderer>(), new Color(0.26f, 0.44f, 0.24f));
 
             // Spawn terrace so the Vila Inicial area sits flush at spawn Y.
             var terrace = GameObject.CreatePrimitive(PrimitiveType.Cube);
@@ -41,13 +69,7 @@ namespace Pindorama.World
             terrace.transform.SetParent(root.transform, false);
             terrace.transform.position = new Vector3(-10.78f, 37.84f, -47.46f);
             terrace.transform.localScale = new Vector3(36f, 1.0f, 36f);
-            var tRend = terrace.GetComponent<Renderer>();
-            if (tRend != null && shader != null)
-            {
-                var mat = new Material(shader);
-                mat.color = new Color(0.56f, 0.50f, 0.36f);
-                tRend.sharedMaterial = mat;
-            }
+            ApplyColorMaterial(terrace.GetComponent<Renderer>(), new Color(0.56f, 0.50f, 0.36f));
 
             // Measured Map0 height patch from LAN/server/siege_map0.json (x: 36..72, z: -136..-100).
             var asset = Resources.Load<TextAsset>("map0_ground");
@@ -58,7 +80,7 @@ namespace Pindorama.World
                     var data = JsonUtility.FromJson<Map0SurveyData>(asset.text);
                     if (data != null && data.side > 1 && data.ground != null && data.ground.Length == data.side * data.side)
                     {
-                        BuildSurveyMesh(root.transform, data, shader);
+                        BuildSurveyMesh(root.transform, data);
                     }
                 }
                 catch (Exception ex)
@@ -82,19 +104,13 @@ namespace Pindorama.World
                 pillar.transform.SetParent(root.transform, false);
                 pillar.transform.position = markerCoords[i] + new Vector3(0f, 1.5f, 0f);
                 pillar.transform.localScale = new Vector3(0.45f, 1.5f, 0.45f);
-                var r = pillar.GetComponent<Renderer>();
-                if (r != null && shader != null)
-                {
-                    var mat = new Material(shader);
-                    mat.color = new Color(0.48f, 0.34f, 0.20f);
-                    r.sharedMaterial = mat;
-                }
+                ApplyColorMaterial(pillar.GetComponent<Renderer>(), new Color(0.48f, 0.34f, 0.20f));
             }
 
             return root;
         }
 
-        private static void BuildSurveyMesh(Transform parent, Map0SurveyData data, Shader shader)
+        private static void BuildSurveyMesh(Transform parent, Map0SurveyData data)
         {
             var n = data.side;
             var verts = new Vector3[n * n];
@@ -141,12 +157,7 @@ namespace Pindorama.World
             var mf = go.AddComponent<MeshFilter>();
             mf.sharedMesh = mesh;
             var mr = go.AddComponent<MeshRenderer>();
-            if (shader != null)
-            {
-                var mat = new Material(shader);
-                mat.color = new Color(0.32f, 0.50f, 0.28f);
-                mr.sharedMaterial = mat;
-            }
+            ApplyColorMaterial(mr, new Color(0.32f, 0.50f, 0.28f));
             var mc = go.AddComponent<MeshCollider>();
             mc.sharedMesh = mesh;
         }
