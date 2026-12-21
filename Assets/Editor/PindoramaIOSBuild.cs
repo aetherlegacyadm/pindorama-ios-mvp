@@ -35,7 +35,9 @@ public static class PindoramaIOSBuild
         CreateOrUpdateMaterial("Assets/Resources/PindoramaLit.mat", "Standard", "Universal Render Pipeline/Lit", "Legacy Shaders/Diffuse");
         CreateOrUpdateMaterial("Assets/Resources/PindoramaUnlit.mat", "Unlit/Color");
 
-        var shaderNames = new[] { "Standard", "Legacy Shaders/Diffuse", "Unlit/Color", "UI/Default", "Sprites/Default" };
+        // Keep PindoramaLit.mat / PindoramaUnlit.mat in Resources so Unity compiles the exact needed
+        // Metal variants without exploding build time/RAM by forcing all "Standard" variants.
+        var shaderNames = new[] { "Unlit/Color", "UI/Default", "Sprites/Default" };
         var gfxAssets = AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/GraphicsSettings.asset");
         if (gfxAssets != null && gfxAssets.Length > 0)
         {
