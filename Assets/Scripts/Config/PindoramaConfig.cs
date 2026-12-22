@@ -12,8 +12,8 @@ namespace Pindorama.Config
         public const string SpawnZone = "vila-inicial";
         public const string BundleIdentifier = "br.com.aetherlegacy.pindorama.ios";
         public const string DisplayName = "War of Pindorama";
-        public const string AppVersion = "0.1.1";
-        public const string BuildNumber = "2";
+        public const string AppVersion = "0.1.2";
+        public const string BuildNumber = "3";
         public const float MoveSendIntervalMoving = 0.06f;
         public const float MoveSendIntervalIdle = 0.35f;
         public const float StatePollInterval = 0.25f;

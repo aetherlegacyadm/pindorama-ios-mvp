@@ -69,6 +69,17 @@ namespace Pindorama.Net
             yield return SendPost("/auth/google/start", form, done);
         }
 
+        public IEnumerator PollGoogleLogin(string ticket, Action<ApiResult<GooglePollResponse>> done)
+        {
+            var form = new Dictionary<string, string>
+            {
+                { "version", PindoramaConfig.ProtocolVersion.ToString() },
+                { "seed", PindoramaConfig.WorldSeed.ToString() },
+                { "ticket", ticket ?? string.Empty },
+            };
+            yield return SendPost("/auth/google/poll", form, done);
+        }
+
         public IEnumerator Join(Action<ApiResult<JoinResponse>> done)
         {
             var form = new Dictionary<string, string>

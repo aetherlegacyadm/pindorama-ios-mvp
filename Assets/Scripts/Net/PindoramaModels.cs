@@ -122,6 +122,15 @@ namespace Pindorama.Net
         public string url;
     }
 
+    [Serializable]
+    public class GooglePollResponse
+    {
+        public bool pending;
+        public string id;
+        public string token;
+        public string error;
+    }
+
     public class MovePayload
     {
         public float x;
