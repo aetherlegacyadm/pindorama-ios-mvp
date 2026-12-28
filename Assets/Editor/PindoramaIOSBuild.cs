@@ -130,6 +130,13 @@ public static class PindoramaIOSBuild
     [MenuItem("Pindorama/iOS/Exportar Projeto Xcode")]
     public static void ExportIOSXcode()
     {
+        var dash = new MovePayload {attackSeq = 1, attackState = -706565624};
+        var during = PindoramaApiClient.MovementForm(dash);
+        dash.attackState = 0;
+        var after = PindoramaApiClient.MovementForm(dash);
+        if (during["attackSeq"] != "1" || during["attackState"] != "-706565624" ||
+            after.ContainsKey("attackSeq") || after.ContainsKey("attackState"))
+            throw new InvalidDataException("Sequência de esquiva inválida.");
         var sample = JsonUtility.FromJson<JoinResponse>(
             "{\"id\":\"ios-test\",\"position\":[1,2,3],\"progression\":{\"writer\":7},\"character\":{\"name\":\"Teste\"}}");
         if (sample.id != "ios-test" || sample.position[2] != 3 || sample.progression.writer != 7 ||

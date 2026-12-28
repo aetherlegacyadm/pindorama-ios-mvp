@@ -75,7 +75,10 @@ namespace Pindorama.Net
             yield return SendPost("/spawn", form, done);
         }
 
-        public IEnumerator Move(MovePayload payload, Action<ApiResult<StateSnapshot>> done)
+        public IEnumerator Move(MovePayload payload, Action<ApiResult<StateSnapshot>> done) =>
+            SendPost("/move", MovementForm(payload), done);
+
+        public static Dictionary<string,string> MovementForm(MovePayload payload)
         {
             var inv = System.Globalization.CultureInfo.InvariantCulture;
             var form = new Dictionary<string, string>
@@ -100,7 +103,7 @@ namespace Pindorama.Net
                 form["attackState"] = payload.attackState.ToString();
                 form["attackPhase"] = payload.attackPhase.ToString("0.00", inv);
             }
-            yield return SendPost("/move", form, done);
+            return form;
         }
 
         public IEnumerator Nearby(Action<ApiResult<Encounters>> done) =>
