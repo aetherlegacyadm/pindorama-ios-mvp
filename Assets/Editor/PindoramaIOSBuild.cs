@@ -128,7 +128,12 @@ public static class PindoramaIOSBuild
     }
 
     [MenuItem("Pindorama/iOS/Exportar Projeto Xcode")]
-    public static void ExportIOSXcode()
+    public static void ExportIOSXcode() => Export(false);
+
+    [MenuItem("Pindorama/iOS/Exportar simulador ARM64")]
+    public static void ExportSimulator() => Export(true);
+
+    private static void Export(bool simulator)
     {
         var dash = new MovePayload {attackSeq = 1, attackState = -706565624};
         var during = PindoramaApiClient.MovementForm(dash);
@@ -150,9 +155,14 @@ public static class PindoramaIOSBuild
         }
         EnsureFallbackMaterialsAndShaders();
         ConfigureIOSPlayerSettings();
+        if (simulator)
+        {
+            PlayerSettings.iOS.sdkVersion = iOSSdkVersion.SimulatorSDK;
+            PlayerSettings.iOS.simulatorSdkArchitecture = AppleMobileArchitectureSimulator.ARM64;
+        }
 
         var outputDir = Environment.GetEnvironmentVariable("PINDORAMA_IOS_OUT");
-        if (string.IsNullOrWhiteSpace(outputDir)) outputDir = DefaultIosOutput;
+        if (string.IsNullOrWhiteSpace(outputDir)) outputDir = simulator ? "Builds/iOS-Simulator" : DefaultIosOutput;
         Directory.CreateDirectory(outputDir);
 
         var options = new BuildPlayerOptions
