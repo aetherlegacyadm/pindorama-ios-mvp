@@ -69,7 +69,7 @@ namespace Pindorama.Gameplay
             get
             {
                 var v = Joystick != null ? Joystick.Value : Vector2.zero;
-                if (v.sqrMagnitude < 0.001f)
+                if (!Application.isMobilePlatform && v.sqrMagnitude < 0.001f)
                 {
                     v = new Vector2(Input.GetAxisRaw("Horizontal"), Input.GetAxisRaw("Vertical"));
                 }
@@ -81,7 +81,7 @@ namespace Pindorama.Gameplay
         {
             var delta = _accumLook;
             _accumLook = Vector2.zero;
-            if (Input.GetMouseButton(1))
+            if (!Application.isMobilePlatform && Input.GetMouseButton(1))
             {
                 delta += new Vector2(Input.GetAxis("Mouse X") * 16f, Input.GetAxis("Mouse Y") * 16f);
             }
@@ -107,6 +107,13 @@ namespace Pindorama.Gameplay
             var val = DashQueued || (Input.GetKey(KeyCode.LeftShift) && Input.GetKeyDown(KeyCode.Q));
             DashQueued = false;
             return val;
+        }
+
+        public void ResetInputs()
+        {
+            Joystick?.OnPointerUp(null);
+            _accumLook = Vector2.zero;
+            SprintHeld = CrouchActive = JumpQueued = AttackQueued = DashQueued = false;
         }
 
         public void BuildHud(RectTransform root, Font font)

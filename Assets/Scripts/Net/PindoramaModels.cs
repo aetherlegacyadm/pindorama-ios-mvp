@@ -21,10 +21,26 @@ namespace Pindorama.Net
     }
 
     [Serializable]
-    public class EnrollResponse
+    public class CharacterProfile
+    {
+        public string name;
+        public int sex;
+    }
+
+    [Serializable]
+    public class Progression
+    {
+        public int writer;
+        public int level;
+    }
+
+    [Serializable]
+    public class VerifiedAccount
     {
         public string id;
-        public string token;
+        public string name;
+        public bool ok;
+        public CharacterProfile character;
     }
 
     [Serializable]
@@ -34,8 +50,10 @@ namespace Pindorama.Net
         public string name;
         public float[] position;
         public float yaw;
-        public string clan;
-        public int level;
+        public string map;
+        public int seed;
+        public CharacterProfile character;
+        public Progression progression;
     }
 
     [Serializable]
@@ -71,7 +89,6 @@ namespace Pindorama.Net
         public float attackPhase;
         public int mount;
         public int mounted;
-        public string village;
     }
 
     [Serializable]
@@ -79,7 +96,6 @@ namespace Pindorama.Net
     {
         public float[] position;
         public float yaw;
-        public string village;
         public string combatClan;
         public long chatSeq;
         public PeerSnapshot[] players;
@@ -129,6 +145,20 @@ namespace Pindorama.Net
         public string id;
         public string token;
         public string error;
+    }
+
+    [Serializable]
+    public class Encounter
+    {
+        public string id;
+        public int level;
+        public float health, max_health, x, y, z, yaw;
+    }
+
+    [Serializable]
+    public class Encounters
+    {
+        public Encounter[] monsters;
     }
 
     public class MovePayload

@@ -18,9 +18,9 @@ namespace Pindorama.Gameplay
         private GameObject _loginPanel;
         private GameObject _hudPanel;
         private GameObject _chatPanel;
-        private InputField _serverInput;
+        private Text _identity, _combatText;
+        private Button _continue, _google;
         private InputField _nameInput;
-        private InputField _pairCodeInput;
         private InputField _chatInput;
         private Text _statusText;
         private Text _onlineText;
@@ -35,29 +35,29 @@ namespace Pindorama.Gameplay
         private float _verticalVel;
         private float _dashTimer;
         private Vector3 _dashDir;
-        private int _attackSeq;
+        private int _attackSeq, _writer, _sex, _session;
+        private float _swingUntil, _nextAttack, _lastAccepted;
+        private Vector3 _confirmed;
+        private ScoutView _scout;
+        private bool _busy, _chatPending;
+        private readonly Dictionary<string, RemotePeerView> _monsters = new Dictionary<string, RemotePeerView>();
         private float _lastLatencyMs;
         private long _lastChatSeq;
         private long _lastChatId;
         private bool _inWorld;
         private bool _moveInFlight;
-        private bool _stateInFlight;
         private float _nextMoveAt;
-        private float _nextStateAt;
-        private float _nextHealthAt;
         private float _fpsSmooth = 60f;
         private string _bootError = string.Empty;
-        private string _googleTicket = string.Empty;
         private bool _googlePolling;
         private float _nextGooglePollAt;
-        private Coroutine _googlePollCoroutine;
         private readonly List<string> _chatLines = new List<string>();
         private readonly Dictionary<string, RemotePeerView> _peers = new Dictionary<string, RemotePeerView>();
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void AutoCreate()
         {
-            if (FindFirstObjectByType<PindoramaBootstrap>() != null) return;
+            if (FindAnyObjectByType<PindoramaBootstrap>() != null) return;
             var go = new GameObject("PindoramaBootstrap");
             DontDestroyOnLoad(go);
             go.AddComponent<PindoramaBootstrap>();
@@ -68,12 +68,8 @@ namespace Pindorama.Gameplay
             Application.targetFrameRate = 60;
             Screen.sleepTimeout = SleepTimeout.NeverSleep;
             _font = ResolveFont();
-            var savedOrigin = PlayerPrefs.GetString(PindoramaConfig.PrefServerOrigin, PindoramaConfig.DefaultServerOrigin);
-            var savedToken = PlayerPrefs.GetString(PindoramaConfig.PrefAuthToken, string.Empty);
-            var savedId = PlayerPrefs.GetString(PindoramaConfig.PrefPlayerId, string.Empty);
-            var savedName = PlayerPrefs.GetString(PindoramaConfig.PrefPlayerName, "ViajanteIOS");
-            _api = new PindoramaApiClient(savedOrigin, savedToken, savedId, savedName);
-
+            _api = new PindoramaApiClient();
+            SessionStore.Load(_api);
             RunBootStep("EventSystem", EnsureEventSystem);
             RunBootStep("Camera/Luz", EnsureLightingAndCamera);
             RunBootStep("Mundo", () => Map0GroundBuilder.BuildWorld());
@@ -134,13 +130,13 @@ namespace Pindorama.Gameplay
 
         private void EnsureEventSystem()
         {
-            if (FindFirstObjectByType<EventSystem>() != null) return;
+            if (FindAnyObjectByType<EventSystem>() != null) return;
             new GameObject("EventSystem", typeof(EventSystem), typeof(StandaloneInputModule));
         }
 
         private void EnsureLightingAndCamera()
         {
-            var sun = FindFirstObjectByType<Light>();
+            var sun = FindAnyObjectByType<Light>();
             if (sun == null)
             {
                 var lightGo = new GameObject("DirectionalLight", typeof(Light));
@@ -175,14 +171,7 @@ namespace Pindorama.Gameplay
             _player.radius = 0.38f;
             _player.center = new Vector3(0f, 0.95f, 0f);
 
-            var body = GameObject.CreatePrimitive(PrimitiveType.Capsule);
-            body.name = "LocalBody";
-            body.transform.SetParent(go.transform, false);
-            body.transform.localPosition = new Vector3(0f, 0.95f, 0f);
-            body.transform.localScale = new Vector3(0.75f, 0.95f, 0.75f);
-            var col = body.GetComponent<Collider>();
-            if (col != null) Destroy(col);
-            Map0GroundBuilder.ApplyColorMaterial(body.GetComponent<Renderer>(), new Color(0.95f, 0.78f, 0.32f));
+            _scout = new ScoutView(go.transform, new Color(0.08f, 0.45f, 0.43f));
         }
 
         private void BuildUi()
@@ -228,20 +217,18 @@ namespace Pindorama.Gameplay
             MakeText(cRt, "Aether Legacy: War of Pindorama (iOS)", new Vector2(0f, 188f), new Vector2(520f, 40f), 24, TextAnchor.MiddleCenter);
             _onlineText = MakeText(cRt, "Servidor: verificando...", new Vector2(0f, 148f), new Vector2(520f, 30f), 18, TextAnchor.MiddleCenter);
 
-            _serverInput = MakeInput(cRt, "Origem HTTPS do servidor", _api.Origin, new Vector2(0f, 90f), new Vector2(480f, 44f));
-            _nameInput = MakeInput(cRt, "Nome do personagem (novo perfil)", _api.PlayerName, new Vector2(0f, 34f), new Vector2(480f, 44f));
-            _pairCodeInput = MakeInput(cRt, "Código LAN (apenas servidor local HTTP)", "", new Vector2(0f, -22f), new Vector2(480f, 42f));
-
-            MakeActionButton(cRt, "Entrar com Google", new Vector2(0f, -86f), new Vector2(320f, 50f),
-                new Color(0.20f, 0.48f, 0.86f), () => StartCoroutine(StartGoogleBrowserCoroutine()));
-            MakeActionButton(cRt, "Entrar no Servidor", new Vector2(-88f, -144f), new Vector2(210f, 44f),
-                new Color(0.18f, 0.58f, 0.34f), () => StartCoroutine(ConnectAndEnterCoroutine()));
-            MakeActionButton(cRt, "Trocar Conta", new Vector2(126f, -144f), new Vector2(160f, 44f),
-                new Color(0.42f, 0.34f, 0.22f), () => ResetSavedSession());
-
-            _statusText = MakeText(cRt,
-                string.IsNullOrEmpty(_api.Token) ? "Use Entrar com Google para conectar." : "Sessão salva encontrada. Toque em Entrar no Servidor.",
-                new Vector2(0f, -200f), new Vector2(520f, 44f), 16, TextAnchor.MiddleCenter);
+            MakeText(cRt, "Use a mesma conta Google do PC ou Android.", new Vector2(0f, 100f), new Vector2(520f, 42f), 19, TextAnchor.MiddleCenter);
+            _nameInput = MakeInput(cRt, "Nome opcional, apenas para uma conta nova", "", new Vector2(0f, 52f), new Vector2(474f, 44f));
+            _nameInput.characterLimit = 32;
+            _google = MakeActionButton(cRt, "Entrar com Google", new Vector2(0f, -8f), new Vector2(474f, 52f),
+                new Color(0.20f, 0.48f, 0.86f), () => BeginLogin(true));
+            _continue = MakeActionButton(cRt, "Continuar", new Vector2(0f, -69f), new Vector2(474f, 48f),
+                new Color(0.18f, 0.58f, 0.34f), () => BeginLogin(false));
+            MakeActionButton(cRt, "Cancelar / trocar conta", new Vector2(0f, -122f), new Vector2(270f, 40f),
+                new Color(0.22f, 0.30f, 0.40f), ResetSavedSession);
+            _statusText = MakeText(cRt, "", new Vector2(0f, -183f), new Vector2(520f, 68f), 16, TextAnchor.MiddleCenter);
+            SetBusy(false);
+            _statusText.text = _continue.interactable ? "Último acesso com " + _api.PlayerName : "Conclua o login no navegador e volte ao jogo.";
 
             // In-World HUD Panel
             _hudPanel = new GameObject("HudPanel", typeof(RectTransform));
@@ -255,6 +242,14 @@ namespace Pindorama.Gameplay
             _controls.BuildHud(hRt, _font);
             _controls.OnChatToggle = () => _chatPanel.SetActive(!_chatPanel.activeSelf);
 
+            _identity = MakeText(hRt, "", Vector2.zero, new Vector2(490f, 32f), 19, TextAnchor.MiddleCenter);
+            _combatText = MakeText(hRt, "", Vector2.zero, new Vector2(570f, 42f), 16, TextAnchor.MiddleCenter);
+            foreach (var label in new[] {_identity, _combatText})
+            {
+                label.rectTransform.anchorMin = label.rectTransform.anchorMax = new Vector2(0.5f, 1f);
+                label.rectTransform.anchoredPosition = new Vector2(0, label == _identity ? -30f : -65f);
+                label.gameObject.AddComponent<Shadow>();
+            }
             _telemetryText = MakeText(hRt, "ms -- / fps --", new Vector2(120f, 24f), new Vector2(240f, 32f), 16, TextAnchor.LowerLeft);
             var telRt = _telemetryText.GetComponent<RectTransform>();
             telRt.anchorMin = new Vector2(0f, 0f);
@@ -288,10 +283,6 @@ namespace Pindorama.Gameplay
         {
             while (true)
             {
-                if (!_inWorld && _serverInput != null)
-                {
-                    _api.SetOrigin(_serverInput.text);
-                }
                 ApiResult<HealthResponse> res = default;
                 yield return _api.GetHealth(r => res = r);
                 if (_onlineText != null)
@@ -313,224 +304,195 @@ namespace Pindorama.Gameplay
 
         private void OnApplicationPause(bool paused)
         {
+            if (paused && _controls != null) _controls.ResetInputs();
             if (!paused && _googlePolling)
             {
                 _nextGooglePollAt = 0f;
             }
         }
 
+        private void SetBusy(bool busy)
+        {
+            _busy = busy;
+            _google.interactable = _nameInput.interactable = !busy;
+            _continue.interactable = !busy && !string.IsNullOrEmpty(_api.Token);
+        }
+
         private void ResetSavedSession()
         {
-            CancelGooglePoll();
-            _api.ClearSession();
-            PlayerPrefs.DeleteKey(PindoramaConfig.PrefAuthToken);
-            PlayerPrefs.DeleteKey(PindoramaConfig.PrefPlayerId);
-            PlayerPrefs.Save();
-            if (_statusText != null) _statusText.text = "Sessão limpa. Toque em Entrar com Google.";
-        }
-
-        private void CancelGooglePoll()
-        {
+            _session++;
             _googlePolling = false;
-            _googleTicket = string.Empty;
-            if (_googlePollCoroutine != null)
-            {
-                StopCoroutine(_googlePollCoroutine);
-                _googlePollCoroutine = null;
-            }
+            _api.ClearSession();
+            SessionStore.Save(_api);
+            _nameInput.text = "";
+            SetBusy(false);
+            _statusText.text = "Escolha a conta no navegador.";
         }
 
-        private IEnumerator StartGoogleBrowserCoroutine()
+        private void BeginLogin(bool google)
         {
-            CancelGooglePoll();
-            _api.SetOrigin(_serverInput.text);
-            var playerName = string.IsNullOrWhiteSpace(_nameInput.text) ? "ViajanteIOS" : _nameInput.text.Trim();
-            PlayerPrefs.SetString(PindoramaConfig.PrefServerOrigin, _api.Origin);
-            PlayerPrefs.SetString(PindoramaConfig.PrefPlayerName, playerName);
-            PlayerPrefs.Save();
-
-            _statusText.text = "Iniciando login Google...";
-            ApiResult<GoogleStartResponse> res = default;
-            yield return _api.StartGoogleLogin(playerName, r => res = r);
-            if (!res.ok || res.data == null || string.IsNullOrEmpty(res.data.url) || string.IsNullOrEmpty(res.data.ticket))
-            {
-                _statusText.text = "Falha no login Google: " + (res.error ?? "sem resposta");
-                yield break;
-            }
-            _googleTicket = res.data.ticket;
-            _statusText.text = "Conclua no navegador e volte para o jogo...";
-            Application.OpenURL(res.data.url);
-            _googlePollCoroutine = StartCoroutine(PollGoogleCoroutine(_googleTicket, playerName));
+            if (_busy || _inWorld) return;
+            SetBusy(true);
+            StartCoroutine(Login(++_session, google));
         }
 
-        private IEnumerator PollGoogleCoroutine(string ticket, string playerName)
+        private IEnumerator Login(int session, bool google)
         {
-            _googlePolling = true;
-            _nextGooglePollAt = Time.realtimeSinceStartup + 1.5f;
-            var expiresAt = Time.realtimeSinceStartup + 240f;
-            while (_googlePolling && _googleTicket == ticket && Time.realtimeSinceStartup < expiresAt)
+            try
             {
-                if (Time.realtimeSinceStartup < _nextGooglePollAt)
+                var candidate = new PindoramaApiClient();
+                if (google)
                 {
-                    yield return null;
-                    continue;
-                }
-                ApiResult<GooglePollResponse> poll = default;
-                yield return _api.PollGoogleLogin(ticket, r => poll = r);
-                if (!_googlePolling || _googleTicket != ticket) yield break;
-
-                if (poll.ok && poll.data != null)
-                {
-                    if (!string.IsNullOrEmpty(poll.data.token))
+                    var name = _nameInput.text.Trim();
+                    if (name.Length == 1) { _statusText.text = "Use pelo menos duas letras ou deixe o nome vazio."; yield break; }
+                    _statusText.text = "Preparando o login Google…";
+                    ApiResult<GoogleStartResponse> start = default;
+                    yield return candidate.StartGoogleLogin(name, r => start = r);
+                    if (session != _session) yield break;
+                    if (!start.ok || start.data == null || string.IsNullOrEmpty(start.data.ticket) ||
+                        !PindoramaApiClient.IsLoginUrl(start.data.url))
                     {
-                        _googlePolling = false;
-                        _googleTicket = string.Empty;
-                        _googlePollCoroutine = null;
-                        _api.SetSession(poll.data.token, poll.data.id, playerName);
-                        PlayerPrefs.SetString(PindoramaConfig.PrefAuthToken, poll.data.token);
-                        PlayerPrefs.SetString(PindoramaConfig.PrefPlayerId, poll.data.id);
-                        PlayerPrefs.Save();
-                        _statusText.text = "Google confirmado! Entrando no mundo...";
-                        yield return JoinAndEnterWorldCoroutine();
+                        _statusText.text = start.error ?? "O servidor não enviou um login válido.";
                         yield break;
                     }
-                    if (poll.data.pending)
+                    _statusText.text = "Conclua o login no navegador e volte ao jogo.";
+                    _googlePolling = true;
+                    var expires = Time.realtimeSinceStartup + 300f;
+                    _nextGooglePollAt = Time.realtimeSinceStartup + 1.5f;
+                    Application.OpenURL(start.data.url);
+                    while (session == _session && Time.realtimeSinceStartup < expires)
                     {
-                        _nextGooglePollAt = Time.realtimeSinceStartup + 2.0f;
-                        continue;
+                        if (Time.realtimeSinceStartup < _nextGooglePollAt) { yield return null; continue; }
+                        ApiResult<GooglePollResponse> poll = default;
+                        yield return candidate.PollGoogleLogin(start.data.ticket, r => poll = r);
+                        if (session != _session) yield break;
+                        if (poll.ok && poll.data != null && !poll.data.pending && !string.IsNullOrEmpty(poll.data.token)
+                            && poll.data.id?.Length == 32)
+                        {
+                            candidate.SetSession(poll.data.token, poll.data.id, "");
+                            break;
+                        }
+                        if (!poll.ok && poll.status >= 400 && poll.status < 500 && poll.status != 429)
+                        {
+                            _statusText.text = poll.error ?? "Login cancelado.";
+                            yield break;
+                        }
+                        _nextGooglePollAt = Time.realtimeSinceStartup + 2f;
                     }
-                }
-                else if (poll.status == 400 || poll.status == 403 || poll.status == 410 || poll.status == 503)
-                {
+                    if (session != _session) yield break;
                     _googlePolling = false;
-                    _googleTicket = string.Empty;
-                    _googlePollCoroutine = null;
-                    _statusText.text = "Login Google: " + (poll.error ?? "não concluído.");
+                    if (string.IsNullOrEmpty(candidate.Token)) { _statusText.text = "Login expirado. Entre novamente."; yield break; }
+                }
+                else candidate.SetSession(_api.Token, _api.PlayerId, _api.PlayerName);
+
+                _statusText.text = "Verificando o personagem…";
+                ApiResult<VerifiedAccount> verified = default;
+                yield return candidate.Verify(r => verified = r);
+                if (session != _session) yield break;
+                var profile = verified.data;
+                if (!verified.ok || profile == null || !profile.ok || profile.id != candidate.PlayerId)
+                {
+                    if (!google && verified.status == 401) ResetSavedSession();
+                    _statusText.text = verified.error ?? "Não foi possível confirmar esta conta.";
                     yield break;
                 }
-
-                // Tolerate transient pauses while iOS switches back from Chrome/Safari.
-                _nextGooglePollAt = Time.realtimeSinceStartup + 2.5f;
+                candidate.SetSession(candidate.Token, profile.id, profile.name);
+                _api = candidate;
+                SessionStore.Save(_api);
+                _statusText.text = "Entrando com " + profile.name + "…";
+                ApiResult<JoinResponse> joined = default;
+                yield return candidate.Join(r => joined = r);
+                if (session != _session) yield break;
+                var world = joined.data;
+                if (!joined.ok || world == null || world.id != profile.id || world.map != PindoramaConfig.MapId ||
+                    world.seed != PindoramaConfig.WorldSeed || world.progression == null || world.progression.writer <= 0)
+                {
+                    _statusText.text = joined.error ?? "Personagem ou mundo incompatível.";
+                    yield break;
+                }
+                var position = world.position;
+                if (position == null || position.Length == 0)
+                {
+                    ApiResult<SpawnResponse> spawn = default;
+                    yield return candidate.Spawn(PindoramaConfig.SpawnZone, r => spawn = r);
+                    if (session != _session) yield break;
+                    if (!spawn.ok) { _statusText.text = spawn.error; yield break; }
+                    position = spawn.data?.position;
+                }
+                if (position == null || position.Length != 3) { _statusText.text = "Posição indisponível."; yield break; }
+                _writer = world.progression.writer;
+                _sex = world.character?.sex == 1 ? 1 : 0;
+                _camYaw = world.yaw;
+                _player.transform.rotation = Quaternion.Euler(0f, _camYaw, 0f);
+                _confirmed = new Vector3(position[0], position[1], position[2]);
+                _player.enabled = false;
+                Map0GroundBuilder.PrepareLanding(_confirmed);
+                PlacePlayer(_confirmed);
+                _identity.text = world.name + "   ·   Nv. " + Mathf.Max(1, world.progression.level);
+                _combatText.text = "Procurando criaturas próximas…";
+                _attackSeq = 0;
+                _nextMoveAt = _dashTimer = _swingUntil = _nextAttack = 0;
+                _lastAccepted = Time.realtimeSinceStartup;
+                _moveInFlight = false;
+                _inWorld = true;
+                _loginPanel.SetActive(false);
+                _hudPanel.SetActive(true);
+                StartCoroutine(FetchChatCoroutine(0));
+                StartCoroutine(ObserveMonsters(session));
             }
-            if (_googlePolling && _googleTicket == ticket)
+            finally
             {
-                _googlePolling = false;
-                _googleTicket = string.Empty;
-                _googlePollCoroutine = null;
-                _statusText.text = "Tempo esgotado no login Google. Tente novamente.";
+                if (session == _session) { _googlePolling = false; SetBusy(false); }
             }
         }
 
-        private IEnumerator ConnectAndEnterCoroutine()
+        private void PlacePlayer(Vector3 point)
         {
-            _api.SetOrigin(_serverInput.text);
-            var playerName = string.IsNullOrWhiteSpace(_nameInput.text) ? "ViajanteIOS" : _nameInput.text.Trim();
-            var pairCode = _pairCodeInput.text != null ? _pairCodeInput.text.Trim() : string.Empty;
-            var isHttps = _api.Origin.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
-            PlayerPrefs.SetString(PindoramaConfig.PrefServerOrigin, _api.Origin);
-            PlayerPrefs.SetString(PindoramaConfig.PrefPlayerName, playerName);
-
-            if (string.IsNullOrEmpty(_api.Token) || !string.IsNullOrEmpty(pairCode))
-            {
-                if (isHttps && string.IsNullOrEmpty(pairCode))
-                {
-                    yield return StartGoogleBrowserCoroutine();
-                    yield break;
-                }
-                _statusText.text = "Registrando perfil LAN...";
-                ApiResult<EnrollResponse> enroll = default;
-                yield return _api.Enroll(playerName, pairCode, r => enroll = r);
-                if (!enroll.ok || enroll.data == null || string.IsNullOrEmpty(enroll.data.token))
-                {
-                    _statusText.text = "Erro ao registrar: " + (enroll.error ?? "informe o código LAN válido");
-                    yield break;
-                }
-                _api.SetSession(enroll.data.token, enroll.data.id, playerName);
-                PlayerPrefs.SetString(PindoramaConfig.PrefAuthToken, enroll.data.token);
-                PlayerPrefs.SetString(PindoramaConfig.PrefPlayerId, enroll.data.id);
-                PlayerPrefs.Save();
-            }
-
-            yield return JoinAndEnterWorldCoroutine();
-        }
-
-        private IEnumerator JoinAndEnterWorldCoroutine()
-        {
-            _statusText.text = "Entrando no mundo...";
-            ApiResult<JoinResponse> join = default;
-            yield return _api.Join(r => join = r);
-            if (!join.ok || join.data == null)
-            {
-                if (join.status == 401 || join.status == 403)
-                {
-                    ResetSavedSession();
-                    _statusText.text = "Sessão expirada. Entre com Google novamente.";
-                }
-                else
-                {
-                    _statusText.text = "Falha em /join: " + (join.error ?? "tente novamente");
-                }
-                yield break;
-            }
-            if (!string.IsNullOrEmpty(join.data.name))
-            {
-                _api.SetSession(_api.Token, join.data.id ?? _api.PlayerId, join.data.name);
-                PlayerPrefs.SetString(PindoramaConfig.PrefPlayerName, join.data.name);
-                PlayerPrefs.Save();
-            }
-
-            Vector3 spawnPos;
-            if (join.data.position != null && join.data.position.Length == 3)
-            {
-                spawnPos = new Vector3(join.data.position[0], join.data.position[1], join.data.position[2]);
-            }
-            else
-            {
-                ApiResult<SpawnResponse> sp = default;
-                yield return _api.Spawn(PindoramaConfig.SpawnZone, r => sp = r);
-                if (!sp.ok || sp.data == null || sp.data.position == null || sp.data.position.Length != 3)
-                {
-                    _statusText.text = "Falha em /spawn: " + (sp.error ?? "erro");
-                    yield break;
-                }
-                spawnPos = new Vector3(sp.data.position[0], sp.data.position[1], sp.data.position[2]);
-            }
-
             _player.enabled = false;
-            _player.transform.position = spawnPos;
+            _player.transform.position = point;
             _player.enabled = true;
-            _inWorld = true;
-            _loginPanel.SetActive(false);
-            _hudPanel.SetActive(true);
-            _statusText.text = string.Empty;
-            StartCoroutine(FetchChatCoroutine(0));
+            _verticalVel = _dashTimer = 0;
+        }
+
+        private void LeaveWorld(string message)
+        {
+            _session++;
+            _inWorld = false;
+            foreach (var view in _peers.Values) if (view != null) Destroy(view.gameObject);
+            foreach (var view in _monsters.Values) if (view != null) Destroy(view.gameObject);
+            _peers.Clear();
+            _monsters.Clear();
+            _chatPanel.SetActive(false);
+            _chatInput.text = _chatLogText.text = "";
+            _chatLines.Clear();
+            _chatPending = false;
+            _lastChatId = _lastChatSeq = 0;
+            _controls.ResetInputs();
+            _hudPanel.SetActive(false);
+            _loginPanel.SetActive(true);
+            _statusText.text = message;
+            SetBusy(false);
         }
 
         private IEnumerator LogoutCoroutine()
         {
-            CancelGooglePoll();
-            if (_inWorld)
-            {
-                yield return _api.Logout(_ => { });
-            }
-            _inWorld = false;
-            foreach (var kv in _peers)
-            {
-                if (kv.Value != null) Destroy(kv.Value.gameObject);
-            }
-            _peers.Clear();
-            _hudPanel.SetActive(false);
-            _loginPanel.SetActive(true);
-            _statusText.text = "Sessão encerrada.";
+            if (!_inWorld) yield break;
+            LeaveWorld("Encerrando sessão…");
+            int session = _session;
+            SetBusy(true);
+            yield return _api.Logout(_ => { });
+            if (_session == session) { SetBusy(false); _statusText.text = "Sessão encerrada."; }
         }
 
         private IEnumerator SendChatCoroutine()
         {
+            int session = _session;
             var msg = _chatInput.text != null ? _chatInput.text.Trim() : string.Empty;
             if (string.IsNullOrEmpty(msg)) yield break;
             _chatInput.text = string.Empty;
             ApiResult<ChatSendResponse> res = default;
             yield return _api.SendChat("global", msg, r => res = r);
+            if (session != _session) yield break;
             if (!res.ok)
             {
                 AppendChat("[Sistema] Erro: " + (res.error ?? "falha ao enviar"));
@@ -544,8 +506,14 @@ namespace Pindorama.Gameplay
 
         private IEnumerator FetchChatCoroutine(long afterId)
         {
+            if (_chatPending) yield break;
+            _chatPending = true;
+            int session = _session;
             ApiResult<ChatMessagesResponse> res = default;
             yield return _api.FetchChatMessages(afterId, r => res = r);
+            if (session != _session) yield break;
+            _chatPending = false;
+            if (!res.ok) _lastChatSeq = _lastChatId;
             if (res.ok && res.data != null && res.data.messages != null)
             {
                 foreach (var m in res.data.messages)
@@ -565,31 +533,97 @@ namespace Pindorama.Gameplay
             if (_chatLogText != null) _chatLogText.text = string.Join("\n", _chatLines);
         }
 
+        private IEnumerator ObserveMonsters(int session)
+        {
+            while (_session == session && _inWorld)
+            {
+                ApiResult<Encounters> reply = default;
+                yield return _api.Nearby(r => reply = r);
+                if (_session != session) yield break;
+                if (reply.ok && reply.data?.monsters != null)
+                {
+                    var gone = new HashSet<string>(_monsters.Keys);
+                    foreach (var mob in reply.data.monsters)
+                    {
+                        if (mob.health <= 0 || string.IsNullOrEmpty(mob.id)) continue;
+                        var sample = new PeerSnapshot {id=mob.id, name="Criatura", level=mob.level,
+                            x=mob.x, y=mob.y, z=mob.z, yaw=mob.yaw, hp=mob.health, maxHp=mob.max_health};
+                        gone.Remove(mob.id);
+                        if (!_monsters.TryGetValue(mob.id, out var view))
+                        {
+                            view = new GameObject("Encounter").AddComponent<RemotePeerView>();
+                            view.Initialize(sample, _font, true);
+                            _monsters.Add(mob.id, view);
+                        }
+                        else view.ApplySnapshot(sample, 0);
+                    }
+                    foreach (var id in gone)
+                    {
+                        Destroy(_monsters[id].gameObject);
+                        _monsters.Remove(id);
+                    }
+                    if (Time.realtimeSinceStartup > _nextAttack + 1)
+                        _combatText.text = _monsters.Count == 0 ? "Nenhum encontro ativo por perto" : "Aproxime-se de uma criatura para atacar";
+                }
+                else _combatText.text = "Aguardando atualização dos encontros…";
+                yield return new WaitForSecondsRealtime(1.25f);
+            }
+        }
+
+        private IEnumerator AttackNearby(int session, int sequence)
+        {
+            RemotePeerView nearest = null;
+            float distance = 2.5f;
+            foreach (var view in _monsters.Values)
+            {
+                var range = Vector3.Distance(_player.transform.position, view.TargetPosition);
+                if (range <= distance) { nearest = view; distance = range; }
+            }
+            if (nearest == null) { _combatText.text = "Nenhuma criatura ao alcance"; yield break; }
+            ApiResult<Encounter> hit = default;
+            yield return _api.Strike(nearest.PeerId, _writer, sequence, r => hit = r);
+            if (session != _session || nearest == null || sequence != _attackSeq) yield break;
+            if (!hit.ok || hit.data == null) { _combatText.text = hit.error ?? "Ataque não confirmado."; yield break; }
+            nearest.SetHealth(hit.data.health);
+            _combatText.text = hit.data.health <= 0 ? "Criatura derrotada" : $"Vida da criatura   {hit.data.health:0}";
+        }
+
         private void Update()
         {
             _fpsSmooth = Mathf.Lerp(_fpsSmooth, 1f / Mathf.Max(0.001f, Time.unscaledDeltaTime), 0.1f);
             if (!_inWorld || _player == null) return;
 
+            var now = Time.realtimeSinceStartup;
+            if (now - _lastAccepted > 15f)
+            {
+                LeaveWorld("Sincronização interrompida. Toque em Continuar para reconectar.");
+                return;
+            }
             var look = _controls.ConsumeLookDelta();
             _camYaw += look.x * 0.22f;
             _camPitch = Mathf.Clamp(_camPitch - look.y * 0.16f, -15f, 65f);
 
-            var moveInput = _controls.MoveInput;
+            var moveInput = _chatInput.isFocused ? Vector2.zero : _controls.MoveInput;
             var yawRot = Quaternion.Euler(0f, _camYaw, 0f);
             var moveDir = yawRot * new Vector3(moveInput.x, 0f, moveInput.y);
             var moving = moveDir.sqrMagnitude > 0.01f;
             var speed = _controls.CrouchActive ? 2.4f : (_controls.SprintHeld ? 7.2f : 4.6f);
 
-            if (_controls.ConsumeDash() && _dashTimer <= 0f)
+            if (_controls.ConsumeDash() && _dashTimer <= 0f && !_chatInput.isFocused)
             {
                 _dashDir = moving ? moveDir.normalized : _player.transform.forward;
                 _dashTimer = 0.28f;
                 _attackSeq++;
+                _nextMoveAt = 0;
             }
-            if (_controls.ConsumeAttack())
+            if (_controls.ConsumeAttack() && now >= _nextAttack && _dashTimer <= 0 && !_chatInput.isFocused)
             {
-                _attackSeq++;
+                _nextAttack = now + 0.55f;
+                _swingUntil = now + 0.32f;
+                StartCoroutine(AttackNearby(_session, ++_attackSeq));
             }
+            _scout.Pose(moving, _controls.CrouchActive, !_player.isGrounded, false);
+            _scout.Animate(now, _swingUntil);
             if (_player.isGrounded)
             {
                 _verticalVel = _controls.ConsumeJump() ? 7.2f : -1.0f;
@@ -611,12 +645,11 @@ namespace Pindorama.Gameplay
             }
             velocity.y = _verticalVel;
             _player.Move(velocity * Time.deltaTime);
-            if (_player.transform.position.y < -20f)
+            var here = _player.transform.position;
+            if (!Map0GroundBuilder.CanStand(here))
             {
-                _player.enabled = false;
-                _player.transform.position = new Vector3(PindoramaConfig.SpawnX, PindoramaConfig.SpawnY, PindoramaConfig.SpawnZ);
-                _player.enabled = true;
-                _verticalVel = 0f;
+                PlacePlayer(_confirmed);
+                _combatText.text = "Limite do terreno disponível no iOS";
             }
 
             if (moving && _dashTimer <= 0f)
@@ -633,9 +666,9 @@ namespace Pindorama.Gameplay
                 _telemetryText.text = $"ms {Mathf.RoundToInt(_lastLatencyMs)}/fps {Mathf.RoundToInt(_fpsSmooth)}";
             }
 
-            var now = Time.realtimeSinceStartup;
             if (!_moveInFlight && now >= _nextMoveAt)
             {
+                int session = _session;
                 _moveInFlight = true;
                 _nextMoveAt = now + (moving || _dashTimer > 0f ? PindoramaConfig.MoveSendIntervalMoving : PindoramaConfig.MoveSendIntervalIdle);
                 var payload = new MovePayload
@@ -648,32 +681,32 @@ namespace Pindorama.Gameplay
                     side = moveInput.x,
                     ground = _player.isGrounded ? 1 : 0,
                     crouch = _controls.CrouchActive ? 1 : 0,
-                    attackSeq = _attackSeq,
+                    model = _sex,
+                    attackSeq = _dashTimer > 0f ? _attackSeq : 0,
                     attackLayer = _dashTimer > 0f ? 0 : 1,
                     attackState = _dashTimer > 0f ? -706565624 : 0,
                 };
                 StartCoroutine(_api.Move(payload, res =>
                 {
+                    if (session != _session) return;
                     _moveInFlight = false;
-                    if (res.ok && res.data != null)
+                    if (!res.ok || res.data?.position == null || res.data.position.Length != 3)
                     {
-                        _lastLatencyMs = res.elapsedMs;
-                        ApplySnapshot(res.data, res.elapsedMs * 0.0005f);
+                        if (res.status == 401 || res.status == 403)
+                            LeaveWorld(res.error ?? "Sessão encerrada. Entre novamente.");
+                        else if (res.status == 409 || res.status == 400)
+                        {
+                            PlacePlayer(_confirmed);
+                            _combatText.text = res.error ?? "Movimento recusado.";
+                        }
+                        else _combatText.text = "Reconectando…";
+                        return;
                     }
-                }));
-            }
-            else if (!_stateInFlight && now >= _nextStateAt)
-            {
-                _stateInFlight = true;
-                _nextStateAt = now + PindoramaConfig.StatePollInterval;
-                StartCoroutine(_api.State(res =>
-                {
-                    _stateInFlight = false;
-                    if (res.ok && res.data != null)
-                    {
-                        _lastLatencyMs = res.elapsedMs;
-                        ApplySnapshot(res.data, res.elapsedMs * 0.0005f);
-                    }
+                    _lastLatencyMs = res.elapsedMs;
+                    _lastAccepted = Time.realtimeSinceStartup;
+                    var p = res.data.position;
+                    _confirmed = new Vector3(p[0], p[1], p[2]);
+                    ApplySnapshot(res.data, res.elapsedMs * 0.0005f);
                 }));
             }
         }
@@ -713,6 +746,7 @@ namespace Pindorama.Gameplay
 
             if (snap.chatSeq > _lastChatSeq)
             {
+                if (_chatPending) return;
                 _lastChatSeq = snap.chatSeq;
                 StartCoroutine(FetchChatCoroutine(_lastChatId));
             }
@@ -726,6 +760,8 @@ namespace Pindorama.Gameplay
             rt.anchoredPosition = pos;
             rt.sizeDelta = size;
             var t = go.GetComponent<Text>();
+            t.supportRichText = false;
+            t.raycastTarget = false;
             t.font = _font;
             t.text = text;
             t.fontSize = fontSize;

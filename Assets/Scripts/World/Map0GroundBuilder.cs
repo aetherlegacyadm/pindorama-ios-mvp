@@ -16,6 +16,37 @@ namespace Pindorama.World
 
     public static class Map0GroundBuilder
     {
+        private static GameObject _world, _landing;
+
+        // Never move a returning account to the village just because its terrain is absent.
+        public static void PrepareLanding(Vector3 point)
+        {
+            if (_landing != null) _landing.SetActive(false);
+            _world.SetActive(true);
+            Physics.SyncTransforms();
+            if (Physics.Raycast(point + Vector3.up * 0.3f, Vector3.down, 0.65f, 1 << 0)) return;
+            _world.SetActive(false);
+            if (_landing == null)
+            {
+                _landing = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                _landing.name = "ResumeGround";
+                _landing.transform.localScale = new Vector3(48, 1, 48);
+                ApplyColorMaterial(_landing.GetComponent<Renderer>(), new Color(0.23f, 0.40f, 0.26f));
+            }
+            _landing.transform.position = point - Vector3.up * 0.5f;
+            _landing.SetActive(true);
+        }
+
+        public static bool CanStand(Vector3 point)
+        {
+            if (_landing != null && _landing.activeSelf)
+            {
+                var offset = point - _landing.transform.position;
+                return Mathf.Abs(offset.x) <= 23 && Mathf.Abs(offset.z) <= 23 && offset.y >= 0;
+            }
+            return Mathf.Abs(point.x - 10) < 159 && Mathf.Abs(point.z + 70) < 159 && point.y >= 30f;
+        }
+
         public static Material ApplyColorMaterial(Renderer renderer, Color color)
         {
             if (renderer == null) return null;
@@ -54,6 +85,7 @@ namespace Pindorama.World
         public static GameObject BuildWorld()
         {
             var root = new GameObject("Map0World");
+            _world = root;
 
             // Fallback broad ground plane around Vila Inicial (-10.78, 38.34, -47.46) and surrounding world.
             var broad = GameObject.CreatePrimitive(PrimitiveType.Plane);

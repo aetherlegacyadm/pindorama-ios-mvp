@@ -16,16 +16,19 @@ namespace Pindorama.Gameplay
         private long _lastPoseAt;
         private float _maxLead;
         private Transform _body;
+        private ScoutView _scout;
         private Transform _hudCanvas;
         private Text _nameLabel;
         private Image _hpFill;
+        private float _maxHp;
         private int _lastAttackSeq;
         private float _flashUntil;
         private Renderer _bodyRenderer;
         private Color _baseColor = new Color(0.24f, 0.62f, 0.90f);
 
-        public void Initialize(PeerSnapshot snap, Font font)
+        public void Initialize(PeerSnapshot snap, Font font, bool monster = false)
         {
+            if (monster) _baseColor = new Color(0.82f, 0.22f, 0.12f);
             PeerId = snap.id;
             name = "Peer_" + snap.name;
             TargetPosition = new Vector3(snap.x, snap.y, snap.z);
@@ -35,16 +38,20 @@ namespace Pindorama.Gameplay
             _sampleAt = Time.realtimeSinceStartup;
             _lastPoseAt = snap.poseAt;
 
-            var bodyGo = GameObject.CreatePrimitive(PrimitiveType.Capsule);
-            bodyGo.name = "Body";
-            bodyGo.transform.SetParent(transform, false);
-            bodyGo.transform.localPosition = new Vector3(0f, 0.95f, 0f);
-            bodyGo.transform.localScale = new Vector3(0.75f, 0.95f, 0.75f);
-            _body = bodyGo.transform;
-            _bodyRenderer = bodyGo.GetComponent<Renderer>();
-            Map0GroundBuilder.ApplyColorMaterial(_bodyRenderer, _baseColor);
-            var col = bodyGo.GetComponent<Collider>();
-            if (col != null) Destroy(col);
+            if (!monster) _scout = new ScoutView(transform, _baseColor);
+            else
+            {
+                var bodyGo = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+                bodyGo.name = "Body";
+                bodyGo.transform.SetParent(transform, false);
+                bodyGo.transform.localPosition = new Vector3(0f, 0.95f, 0f);
+                bodyGo.transform.localScale = new Vector3(0.75f, 0.95f, 0.75f);
+                _body = bodyGo.transform;
+                _bodyRenderer = bodyGo.GetComponent<Renderer>();
+                Map0GroundBuilder.ApplyColorMaterial(_bodyRenderer, _baseColor);
+                var col = bodyGo.GetComponent<Collider>();
+                if (col != null) Destroy(col);
+            }
 
             BuildOverheadHud(font);
             ApplySnapshot(snap, 0.02f);
@@ -82,6 +89,7 @@ namespace Pindorama.Gameplay
             }
             TargetYaw = snap.yaw;
 
+            _scout?.Pose(moving, snap.crouch == 1, snap.ground == 0, snap.mounted == 1);
             if (_body != null)
             {
                 var scaleY = snap.crouch == 1 ? 0.65f : 0.95f;
@@ -102,9 +110,15 @@ namespace Pindorama.Gameplay
             }
             if (_hpFill != null)
             {
-                var max = Mathf.Max(1f, snap.maxHp);
-                _hpFill.fillAmount = Mathf.Clamp01(snap.hp / max);
+                _maxHp = Mathf.Max(1f, snap.maxHp);
+                SetHealth(snap.hp);
             }
+        }
+
+        public void SetHealth(float hp)
+        {
+            _hpFill.rectTransform.anchorMax = new Vector2(Mathf.Clamp01(hp / _maxHp), 1f);
+            _hpFill.enabled = hp > 0;
         }
 
         private void Update()
@@ -124,6 +138,7 @@ namespace Pindorama.Gameplay
                 transform.position = Vector3.Lerp(transform.position, goal, posFactor);
             transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.Euler(0f, TargetYaw, 0f), rotFactor);
 
+            _scout?.Animate(now, _flashUntil);
             if (_bodyRenderer != null && _bodyRenderer.sharedMaterial != null)
             {
                 _bodyRenderer.sharedMaterial.color = now < _flashUntil ? new Color(1f, 0.65f, 0.20f) : _baseColor;
@@ -132,6 +147,12 @@ namespace Pindorama.Gameplay
             {
                 _hudCanvas.LookAt(_hudCanvas.position + Camera.main.transform.forward);
             }
+        }
+
+        private void OnDestroy()
+        {
+            _scout?.Dispose();
+            if (_bodyRenderer != null) Destroy(_bodyRenderer.sharedMaterial);
         }
 
         private void BuildOverheadHud(Font font)
@@ -152,6 +173,7 @@ namespace Pindorama.Gameplay
             lRt.anchoredPosition = new Vector2(0f, 12f);
             lRt.sizeDelta = new Vector2(220f, 28f);
             _nameLabel = labelGo.GetComponent<Text>();
+            _nameLabel.supportRichText = false;
             _nameLabel.font = font;
             _nameLabel.alignment = TextAnchor.MiddleCenter;
             _nameLabel.fontSize = 18;

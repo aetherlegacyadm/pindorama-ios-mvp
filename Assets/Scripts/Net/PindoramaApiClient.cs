@@ -10,23 +10,18 @@ namespace Pindorama.Net
 {
     public class PindoramaApiClient
     {
-        public string Origin { get; private set; }
+        public const string Origin = PindoramaConfig.DefaultServerOrigin;
         public string Token { get; private set; }
         public string PlayerId { get; private set; }
         public string PlayerName { get; private set; }
 
-        public PindoramaApiClient(string origin, string token = null, string playerId = null, string playerName = null)
+        public static bool IsLoginUrl(string value)
         {
-            SetOrigin(origin);
-            Token = token ?? string.Empty;
-            PlayerId = playerId ?? string.Empty;
-            PlayerName = playerName ?? string.Empty;
-        }
-
-        public void SetOrigin(string origin)
-        {
-            var trimmed = (origin ?? string.Empty).Trim().TrimEnd('/');
-            Origin = string.IsNullOrEmpty(trimmed) ? PindoramaConfig.DefaultServerOrigin : trimmed;
+            return Uri.TryCreate(value, UriKind.Absolute, out var url)
+                && url.Scheme == Uri.UriSchemeHttps && url.UserInfo.Length == 0
+                && (url.GetLeftPart(UriPartial.Authority) == Origin ||
+                    url.GetLeftPart(UriPartial.Authority) == "https://auth.aetherlegacyidle.com.br")
+                && url.AbsolutePath.StartsWith("/auth/bridge/", StringComparison.Ordinal);
         }
 
         public void SetSession(string token, string playerId, string playerName)
@@ -38,8 +33,7 @@ namespace Pindorama.Net
 
         public void ClearSession()
         {
-            Token = string.Empty;
-            PlayerId = string.Empty;
+            SetSession("", "", "");
         }
 
         public IEnumerator GetHealth(Action<ApiResult<HealthResponse>> done)
@@ -47,48 +41,30 @@ namespace Pindorama.Net
             yield return SendGet("/health", done);
         }
 
-        public IEnumerator Enroll(string name, string joinCode, Action<ApiResult<EnrollResponse>> done)
+        private static Dictionary<string,string> Version()
         {
-            var form = new Dictionary<string, string>
-            {
-                { "version", PindoramaConfig.ProtocolVersion.ToString() },
-                { "seed", PindoramaConfig.WorldSeed.ToString() },
-                { "name", name ?? string.Empty },
+            return new Dictionary<string,string> {
+                {"version", PindoramaConfig.ProtocolVersion.ToString()},
+                {"seed", PindoramaConfig.WorldSeed.ToString(System.Globalization.CultureInfo.InvariantCulture)}
             };
-            yield return SendPost("/enroll", form, done, joinCode: joinCode);
         }
 
         public IEnumerator StartGoogleLogin(string name, Action<ApiResult<GoogleStartResponse>> done)
         {
-            var form = new Dictionary<string, string>
-            {
-                { "version", PindoramaConfig.ProtocolVersion.ToString() },
-                { "seed", PindoramaConfig.WorldSeed.ToString() },
-                { "name", name ?? "Viajante" },
-            };
-            yield return SendPost("/auth/google/start", form, done);
+            var fields = Version();
+            if (!string.IsNullOrWhiteSpace(name)) fields["name"] = name.Trim();
+            return SendPost("/auth/google/start", fields, done);
         }
 
         public IEnumerator PollGoogleLogin(string ticket, Action<ApiResult<GooglePollResponse>> done)
         {
-            var form = new Dictionary<string, string>
-            {
-                { "version", PindoramaConfig.ProtocolVersion.ToString() },
-                { "seed", PindoramaConfig.WorldSeed.ToString() },
-                { "ticket", ticket ?? string.Empty },
-            };
-            yield return SendPost("/auth/google/poll", form, done);
+            var fields = Version();
+            fields["ticket"] = ticket;
+            return SendPost("/auth/google/poll", fields, done);
         }
 
-        public IEnumerator Join(Action<ApiResult<JoinResponse>> done)
-        {
-            var form = new Dictionary<string, string>
-            {
-                { "version", PindoramaConfig.ProtocolVersion.ToString() },
-                { "seed", PindoramaConfig.WorldSeed.ToString() },
-            };
-            yield return SendPost("/join", form, done);
-        }
+        public IEnumerator Verify(Action<ApiResult<VerifiedAccount>> done) => SendPost("/verify", Version(), done);
+        public IEnumerator Join(Action<ApiResult<JoinResponse>> done) => SendPost("/join", Version(), done);
 
         public IEnumerator Spawn(string zone, Action<ApiResult<SpawnResponse>> done)
         {
@@ -117,7 +93,7 @@ namespace Pindorama.Net
                 { "maxHp", payload.maxHp.ToString("0.0", inv) },
                 { "combat", payload.combat.ToString() },
             };
-            if (payload.attackSeq > 0)
+            if (payload.attackSeq > 0 && payload.attackState != 0)
             {
                 form["attackSeq"] = payload.attackSeq.ToString();
                 form["attackLayer"] = payload.attackLayer.ToString();
@@ -127,10 +103,13 @@ namespace Pindorama.Net
             yield return SendPost("/move", form, done);
         }
 
-        public IEnumerator State(Action<ApiResult<StateSnapshot>> done)
-        {
-            yield return SendPost("/state", new Dictionary<string, string>(), done);
-        }
+        public IEnumerator Nearby(Action<ApiResult<Encounters>> done) =>
+            SendPost("/pve/state", Version(), done);
+
+        public IEnumerator Strike(string target, int writer, int seq, Action<ApiResult<Encounter>> done) =>
+            SendPost("/pve/hit", new Dictionary<string, string> {
+                {"id",target}, {"writer",writer.ToString()}, {"seq",seq.ToString()}, {"damage","12"}
+            }, done);
 
         public IEnumerator SendChat(string channel, string message, Action<ApiResult<ChatSendResponse>> done)
         {
@@ -153,7 +132,7 @@ namespace Pindorama.Net
 
         public IEnumerator Logout(Action<ApiResult<ErrorResponse>> done)
         {
-            yield return SendPost("/logout", new Dictionary<string, string>(), done);
+            yield return SendPost("/logout", Version(), done);
         }
 
         private IEnumerator SendGet<T>(string path, Action<ApiResult<T>> done)
@@ -162,12 +141,13 @@ namespace Pindorama.Net
             using (var req = UnityWebRequest.Get(Origin + path))
             {
                 req.timeout = 8;
+                req.redirectLimit = 0;
                 yield return req.SendWebRequest();
                 done?.Invoke(ParseResponse<T>(req, (Time.realtimeSinceStartup - started) * 1000f));
             }
         }
 
-        private IEnumerator SendPost<T>(string path, Dictionary<string, string> form, Action<ApiResult<T>> done, string joinCode = null)
+        private IEnumerator SendPost<T>(string path, Dictionary<string, string> form, Action<ApiResult<T>> done)
         {
             var started = Time.realtimeSinceStartup;
             var body = EncodeForm(form);
@@ -177,14 +157,11 @@ namespace Pindorama.Net
                 req.uploadHandler = new UploadHandlerRaw(bytes);
                 req.downloadHandler = new DownloadHandlerBuffer();
                 req.timeout = 8;
+                req.redirectLimit = 0;
                 req.SetRequestHeader("Content-Type", "application/x-www-form-urlencoded");
-                if (!string.IsNullOrEmpty(Token))
+                if (!path.StartsWith("/auth/", StringComparison.Ordinal) && !string.IsNullOrEmpty(Token))
                 {
                     req.SetRequestHeader("Authorization", "Bearer " + Token);
-                }
-                if (!string.IsNullOrEmpty(joinCode))
-                {
-                    req.SetRequestHeader("X-LAN-Pair", joinCode.Trim());
                 }
                 yield return req.SendWebRequest();
                 done?.Invoke(ParseResponse<T>(req, (Time.realtimeSinceStartup - started) * 1000f));

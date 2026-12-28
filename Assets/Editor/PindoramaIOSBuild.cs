@@ -2,6 +2,7 @@
 using System;
 using System.IO;
 using Pindorama.Config;
+using Pindorama.Net;
 using UnityEditor;
 using UnityEditor.Build.Reporting;
 using UnityEditor.SceneManagement;
@@ -129,6 +130,13 @@ public static class PindoramaIOSBuild
     [MenuItem("Pindorama/iOS/Exportar Projeto Xcode")]
     public static void ExportIOSXcode()
     {
+        var sample = JsonUtility.FromJson<JoinResponse>(
+            "{\"id\":\"ios-test\",\"position\":[1,2,3],\"progression\":{\"writer\":7},\"character\":{\"name\":\"Teste\"}}");
+        if (sample.id != "ios-test" || sample.position[2] != 3 || sample.progression.writer != 7 ||
+            sample.character.name != "Teste" ||
+            !PindoramaApiClient.IsLoginUrl(PindoramaApiClient.Origin + "/auth/bridge/test/begin") ||
+            PindoramaApiClient.IsLoginUrl("https://example.org/auth/bridge/test/begin"))
+            throw new InvalidDataException("Contrato de entrada iOS inválido.");
         if (!File.Exists(ScenePath))
         {
             BuildMainScene();
@@ -152,6 +160,13 @@ public static class PindoramaIOSBuild
         {
             throw new Exception("[PindoramaIOSBuild] Exportacao iOS falhou: " + report.summary.result);
         }
+#if UNITY_IOS
+        var path = UnityEditor.iOS.Xcode.PBXProject.GetPBXProjectPath(outputDir);
+        var project = new UnityEditor.iOS.Xcode.PBXProject();
+        project.ReadFromFile(path);
+        project.AddFrameworkToProject(project.GetUnityFrameworkTargetGuid(), "Security.framework", false);
+        project.WriteToFile(path);
+#endif
         Debug.Log("[PindoramaIOSBuild] Projeto Xcode exportado em: " + Path.GetFullPath(outputDir));
     }
 
