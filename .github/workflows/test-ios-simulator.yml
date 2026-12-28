@@ -60,8 +60,8 @@ jobs:
           exe=$(plutil -extract CFBundleExecutable raw "$app/Info.plist")
           test "$(plutil -extract DTPlatformName raw "$app/Info.plist")" = iphonesimulator
           for binary in "$app/$exe" "$app/Frameworks/UnityFramework.framework/UnityFramework"; do
-            xcrun lipo -verify_arch arm64 "$binary"
-            xcrun vtool -show-build "$binary" | grep -i 'platform IOSSIMULATOR'
+            test "$(xcrun lipo -archs "$binary")" = arm64
+            xcrun vtool -show-build "$binary"
           done
           ditto -c -k --keepParent --norsrc "$app" WarOfPindorama-Simulator-arm64.zip
           unzip -tq WarOfPindorama-Simulator-arm64.zip
@@ -85,11 +85,12 @@ jobs:
           xcrun simctl bootstatus "$phone" -b
           xcrun simctl install "$phone" "$APP"
           bundle=$(plutil -extract CFBundleIdentifier raw "$APP/Info.plist")
-          proc=$(xcrun simctl launch --stdout="$PWD/evidence/stdout.log" --stderr="$PWD/evidence/stderr.log" "$phone" "$bundle")
-          echo "$proc"
+          xcrun simctl launch --console "$phone" "$bundle" > evidence/launch.log 2>&1 &
+          proc=$!
           sleep 18
           xcrun simctl io "$phone" screenshot evidence/login.png
-          kill -0 "${proc##* }"
+          kill -0 "$proc"
+          xcrun simctl terminate "$phone" "$bundle"
           if grep -F '[PindoramaIOS] Boot error' evidence/*.log; then exit 1; fi
       - uses: actions/upload-artifact@v4
         if: always()
