@@ -49,7 +49,7 @@ namespace Pindorama.Gameplay
                 _body = bodyGo.transform;
                 _bodyRenderer = bodyGo.GetComponent<Renderer>();
                 Map0GroundBuilder.ApplyColorMaterial(_bodyRenderer, _baseColor);
-                var col = bodyGo.GetComponent<Collider>();
+                var col = bodyGo.GetComponent<CapsuleCollider>();
                 if (col != null) Destroy(col);
             }
 

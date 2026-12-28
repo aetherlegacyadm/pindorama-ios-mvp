@@ -75,6 +75,8 @@ namespace Pindorama.Gameplay
             RunBootStep("Mundo", () => Map0GroundBuilder.BuildWorld());
             RunBootStep("Jogador", BuildLocalPlayer);
             RunBootStep("Interface", BuildUi);
+            if (string.IsNullOrEmpty(_bootError) && _scout != null && _google != null)
+                Debug.Log("[PindoramaIOS] Login ready");
             StartCoroutine(CheckHealthCoroutine());
         }
 

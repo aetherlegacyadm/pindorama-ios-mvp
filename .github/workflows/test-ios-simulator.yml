@@ -99,11 +99,16 @@ jobs:
           bundle=$(plutil -extract CFBundleIdentifier raw "$APP/Info.plist")
           xcrun simctl launch --console "$phone" "$bundle" > evidence/launch.log 2>&1 &
           proc=$!
-          sleep 18
+          for i in {1..60}; do
+            grep -Eq 'Login ready|Boot error' evidence/launch.log && break
+            sleep 1
+          done
+          sleep 5
           xcrun simctl io "$phone" screenshot evidence/login.png
           kill -0 "$proc"
           xcrun simctl terminate "$phone" "$bundle"
-          if grep -F '[PindoramaIOS] Boot error' evidence/*.log; then exit 1; fi
+          if grep -E "Boot error|Can't add component|NullReferenceException" evidence/launch.log; then exit 1; fi
+          grep -F '[PindoramaIOS] Login ready' evidence/launch.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:

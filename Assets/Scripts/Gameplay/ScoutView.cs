@@ -56,9 +56,13 @@ namespace Pindorama.Gameplay
         {
             var part = GameObject.CreatePrimitive(PrimitiveType.Cube);
             part.name = name;
-            var collider = part.GetComponent<Collider>();
-            collider.enabled = false;
-            Object.Destroy(collider);
+            // Concrete references keep Unity's primitive colliders in stripped iOS builds.
+            var collider = part.GetComponent<BoxCollider>();
+            if (collider != null)
+            {
+                collider.enabled = false;
+                Object.Destroy(collider);
+            }
             part.transform.SetParent(parent, false);
             part.transform.localPosition = at;
             part.transform.localScale = size;
